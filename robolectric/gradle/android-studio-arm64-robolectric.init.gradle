@@ -1,0 +1,241 @@
+// ============================================================================
+// Android Studio for Windows ARM64 - Native Robolectric Runtime Hook
+// Automatically enables native ARM64 Robolectric execution (aarch64) on
+// Android unit tests and Robolectric JVM tests, while leaving pure Java/Kotlin
+// non-Robolectric modules, dependency lockfiles, Configuration Cache, and
+// Isolated Projects completely untouched.
+// ============================================================================
+
+import org.gradle.api.Action
+import org.gradle.api.Project
+import org.gradle.api.Task
+import org.gradle.api.file.FileCollection
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.testing.Test
+import org.gradle.process.CommandLineArgumentProvider
+
+class Arm64RobolectricJdk24Args implements CommandLineArgumentProvider {
+    @Internal
+    final Test testTask
+
+    Arm64RobolectricJdk24Args(Test testTask) {
+        this.testTask = testTask
+    }
+
+    @Override
+    Iterable<String> asArguments() {
+        try {
+            if (Integer.parseInt(testTask.javaVersion.majorVersion) >= 24) {
+                return Collections.singletonList("--enable-native-access=ALL-UNNAMED")
+            }
+        } catch (Throwable ignored) {
+        }
+        return Collections.emptyList()
+    }
+}
+
+class Arm64RobolectricJavaDoFirst implements Action<Task> {
+    private final FileCollection pluginFiles
+    private final String dataDirStr
+
+    Arm64RobolectricJavaDoFirst(FileCollection pluginFiles, String dataDirStr) {
+        this.pluginFiles = pluginFiles
+        this.dataDirStr = dataDirStr
+    }
+
+    @Override
+    void execute(Task t) {
+        Test tt = (Test) t
+        if (tt.getClass().name.contains("AndroidUnitTest")) {
+            return
+        }
+        boolean hasRobo = false
+        try {
+            hasRobo = tt.classpath.files.any { File f ->
+                String n = f.name.toLowerCase(Locale.US)
+                n.contains("robolectric") || n.contains("nativeruntime")
+            }
+        } catch (Throwable ignored) {
+        }
+        if (hasRobo) {
+            tt.classpath = pluginFiles.plus(tt.classpath)
+            if (dataDirStr != null && !tt.systemProperties.containsKey("robolectric.arm64.layoutlib.data")) {
+                tt.systemProperty("robolectric.arm64.layoutlib.data", dataDirStr)
+            }
+            if (!tt.systemProperties.containsKey("robolectric.conscryptMode")) {
+                tt.systemProperty("robolectric.conscryptMode", "OFF")
+            }
+        }
+    }
+}
+
+class Arm64RobolectricProjectAction implements Action<Project> {
+    private final String jarPathStr
+    private final String dataDirStr
+    private final boolean debugProp
+
+    Arm64RobolectricProjectAction(String jarPathStr, String dataDirStr, boolean debugProp) {
+        this.jarPathStr = jarPathStr
+        this.dataDirStr = dataDirStr
+        this.debugProp = debugProp
+    }
+
+    @Override
+    void execute(Project proj) {
+        final String jarPath = this.jarPathStr
+        final String dataDir = this.dataDirStr
+        final boolean dbg = this.debugProp
+
+        proj.plugins.withId("com.android.base", new Action<Object>() {
+            @Override
+            void execute(Object plugin) {
+                proj.dependencies.add("testRuntimeOnly", proj.files(jarPath))
+                proj.tasks.withType(Test).configureEach(new Action<Test>() {
+                    @Override
+                    void execute(Test testTask) {
+                        if (dataDir != null && !testTask.systemProperties.containsKey("robolectric.arm64.layoutlib.data")) {
+                            testTask.systemProperty("robolectric.arm64.layoutlib.data", dataDir)
+                        }
+                        if (!testTask.systemProperties.containsKey("robolectric.conscryptMode")) {
+                            testTask.systemProperty("robolectric.conscryptMode", "OFF")
+                        }
+                        if (dbg) {
+                            testTask.systemProperty("robolectric.arm64.debug", "true")
+                        }
+                        testTask.jvmArgumentProviders.add(new Arm64RobolectricJdk24Args(testTask))
+                    }
+                })
+            }
+        })
+
+        proj.plugins.withId("java", new Action<Object>() {
+            @Override
+            void execute(Object plugin) {
+                proj.tasks.withType(Test).configureEach(new Action<Test>() {
+                    @Override
+                    void execute(Test testTask) {
+                        FileCollection pluginFiles = proj.files(jarPath)
+                        testTask.jvmArgumentProviders.add(new Arm64RobolectricJdk24Args(testTask))
+                        testTask.doFirst(new Arm64RobolectricJavaDoFirst(pluginFiles, dataDir))
+                    }
+                })
+            }
+        })
+    }
+}
+
+def osName = System.getProperty("os.name", "").toLowerCase(Locale.US)
+def osArch = System.getProperty("os.arch", "").toLowerCase(Locale.US)
+def hostProcArch = (System.getenv("PROCESSOR_ARCHITEW6432") ?: System.getenv("PROCESSOR_ARCHITECTURE") ?: "").toUpperCase(Locale.US)
+
+if (osName.contains("win") && (osArch == "aarch64" || osArch == "arm64" || hostProcArch == "ARM64")) {
+    def isArm64Dll = { File dll ->
+        if (dll == null || !dll.isFile() || dll.length() < 0x40L) {
+            return false
+        }
+        RandomAccessFile raf = null
+        try {
+            raf = new RandomAccessFile(dll, "r")
+            if (raf.readUnsignedByte() != (int) ('M' as char) || raf.readUnsignedByte() != (int) ('Z' as char)) {
+                return false
+            }
+            raf.seek(0x3CL)
+            long peOffset = Integer.toUnsignedLong(Integer.reverseBytes(raf.readInt()))
+            if (peOffset + 6L > raf.length()) {
+                return false
+            }
+            raf.seek(peOffset)
+            if (raf.readInt() != 0x50450000) {
+                return false
+            }
+            int machine = Short.toUnsignedInt(Short.reverseBytes(raf.readShort()))
+            return machine == 0xAA64
+        } catch (Throwable ignored) {
+            return false
+        } finally {
+            if (raf != null) {
+                try { raf.close() } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    def readInstallDir = { File marker ->
+        if (marker != null && marker.isFile()) {
+            try {
+                String p = marker.getText("UTF-8").trim()
+                if (!p.isEmpty()) {
+                    return new File(p)
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null
+    }
+
+    def localAppData = System.getenv("LOCALAPPDATA")
+    def progFiles = System.getenv("ProgramFiles")
+    File markerInstallDir = localAppData ? readInstallDir(new File(localAppData, "Android/Sdk/emulator/robolectric-arm64/studio-install-dir.txt")) : null
+
+    def candidateJars = []
+    def propJar = System.getProperty("robolectric.arm64.plugin.jar")
+    if (propJar) {
+        candidateJars.add(new File(propJar))
+    }
+    def envJar = System.getenv("ROBOLECTRIC_ARM64_PLUGIN_JAR")
+    if (envJar) {
+        candidateJars.add(new File(envJar))
+    }
+    if (localAppData) {
+        candidateJars.add(new File(localAppData, "Android/Sdk/emulator/robolectric-arm64/robolectric-windows-arm64.jar"))
+    }
+    if (markerInstallDir != null) {
+        candidateJars.add(new File(markerInstallDir, "plugins/robolectric-arm64/robolectric-windows-arm64.jar"))
+    }
+    if (progFiles) {
+        candidateJars.add(new File(progFiles, "Android/Android Studio/plugins/robolectric-arm64/robolectric-windows-arm64.jar"))
+    }
+    candidateJars.add(new File("C:/Program Files/Android/Android Studio/plugins/robolectric-arm64/robolectric-windows-arm64.jar"))
+
+    File resolvedJar = candidateJars.find { it != null && it.isFile() }
+    if (resolvedJar != null) {
+        def candidateDataDirs = []
+        def propData = System.getProperty("robolectric.arm64.layoutlib.data") ?: System.getenv("ROBOLECTRIC_ARM64_LAYOUTLIB_DATA")
+        if (propData) {
+            candidateDataDirs.add(new File(propData))
+        }
+        File jarSiblingMarker = readInstallDir(new File(resolvedJar.parentFile, "studio-install-dir.txt"))
+        if (jarSiblingMarker != null) {
+            candidateDataDirs.add(new File(jarSiblingMarker, "plugins/design-tools/resources/layoutlib/data"))
+        }
+        if (markerInstallDir != null) {
+            candidateDataDirs.add(new File(markerInstallDir, "plugins/design-tools/resources/layoutlib/data"))
+        }
+        def studioPluginsDir = resolvedJar.parentFile?.parentFile
+        if (studioPluginsDir != null) {
+            candidateDataDirs.add(new File(studioPluginsDir, "design-tools/resources/layoutlib/data"))
+        }
+        if (localAppData) {
+            candidateDataDirs.add(new File(localAppData, "Android/Sdk/emulator/robolectric-arm64/layoutlib-data"))
+        }
+        if (progFiles) {
+            candidateDataDirs.add(new File(progFiles, "Android/Android Studio/plugins/design-tools/resources/layoutlib/data"))
+        }
+        candidateDataDirs.add(new File("C:/Program Files/Android/Android Studio/plugins/design-tools/resources/layoutlib/data"))
+
+        File resolvedDataDir = candidateDataDirs.find { File dir ->
+            dir != null && isArm64Dll(new File(dir, "win/lib64/libandroid_runtime.dll"))
+        }
+
+        Action<Project> configureProject = new Arm64RobolectricProjectAction(
+            resolvedJar.absolutePath,
+            resolvedDataDir != null ? resolvedDataDir.absolutePath : null,
+            Boolean.getBoolean("robolectric.arm64.debug")
+        )
+
+        try {
+            gradle.lifecycle.beforeProject(configureProject)
+        } catch (Throwable ignored) {
+            gradle.beforeProject(configureProject)
+        }
+    }
+}

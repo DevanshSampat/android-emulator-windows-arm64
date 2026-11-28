@@ -57,6 +57,7 @@ Renderer (GfxstreamPipeServer + gfxstream) <---- TCP through slirp --- gfx_forwa
 | `renderer/` | Hosts gfxstream, relays guest GL traffic, captures frames. `renderer/arm64/` builds the native ARM64 gfxstream and ANGLE it runs on |
 | `guest/` | `whpx_init` (first-stage init), GL forwarder, address-space stubs, agents, boot scripts |
 | `image-tools/` | Builds the per-image ramdisk and patches stock vendor binaries at first boot |
+| `robolectric/` | Native Windows ARM64 Robolectric runtime loader, JNI compatibility shim and Gradle init script |
 | `installer/` | Assembles the distributable emulator and the NSIS installer |
 | `docs/` | Architecture |
 
@@ -97,8 +98,9 @@ The installer's Android Studio is Google's Windows release with every part that 
 IDE process replaced by an ARM64 build: the JetBrains Runtime, the launcher and its helpers, and
 the JNA, Skiko, pty4j and SQLite libraries from IntelliJ IDEA for Windows ARM64 on the same
 platform build, plus ARM64 Layoutlib from
-[layoutlib-windows-arm64](https://github.com/DevanshSampat/layoutlib-windows-arm64). Google's Java
-code is used unchanged.
+[layoutlib-windows-arm64](https://github.com/DevanshSampat/layoutlib-windows-arm64) and a native
+ARM64 Robolectric runtime (`robolectric/`) that reuses Layoutlib's `libandroid_runtime.dll` for
+unit tests. Google's Java code is used unchanged.
 
 ```bat
 python installer\assemble_studio.py <google-studio> <idea-arm64> <layoutlib-dlls> <out>

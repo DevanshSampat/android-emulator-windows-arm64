@@ -30,6 +30,13 @@ os.makedirs(os.path.join(dst, 'lib64-arm64'))
 for n in ('libgfxstream_backend.dll', 'libEGL.dll', 'libGLESv2.dll', 'vulkan-1.dll', 'NOTICE.txt'):
     shutil.copy2(os.path.join(src, 'lib64-arm64', n), os.path.join(dst, 'lib64-arm64'))
 
+# Native ARM64 Robolectric runtime loader plugin & Gradle init hook.
+robo_src = os.path.join(src, 'robolectric-arm64')
+if os.path.isdir(robo_src):
+    os.makedirs(os.path.join(dst, 'robolectric-arm64'), exist_ok=True)
+    for n in ('robolectric-windows-arm64.jar', 'android-studio-arm64-robolectric.init.gradle'):
+        shutil.copy2(os.path.join(robo_src, n), os.path.join(dst, 'robolectric-arm64', n))
+
 # QEMU: the one ARM64 target, its DLLs and option ROMs. No firmware: boots with -kernel.
 q = os.path.join(src, 'qemu', 'windows-aarch64')
 qd = os.path.join(dst, 'qemu', 'windows-aarch64')
@@ -85,7 +92,7 @@ open(p, 'w', encoding='utf8').write(s)
 hits = 0
 for r, _, fs in os.walk(dst):
     for f in fs:
-        if f.endswith(('.py', '.sh', '.xml', '.txt', '.properties', '.ini', '.cfg', '.json')) and os.path.getsize(os.path.join(r, f)) < 2000000:
+        if f.endswith(('.py', '.sh', '.xml', '.txt', '.properties', '.ini', '.cfg', '.json', '.gradle')) and os.path.getsize(os.path.join(r, f)) < 2000000:
             t = open(os.path.join(r, f), 'rb').read()
             if os.environ['USERNAME'].encode() in t:
                 hits += 1

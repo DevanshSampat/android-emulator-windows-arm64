@@ -115,6 +115,17 @@ lib64 = os.path.join(O, 'plugins', 'design-tools', 'resources', 'layoutlib', 'da
 for f in ('layoutlib_jni.dll', 'libandroid_runtime.dll'):
     put(os.path.join(a.layoutlib, f), os.path.join(lib64, f))
 
+# 5b. Native ARM64 Robolectric plugin & Gradle init script (in-repo ../robolectric or sibling repo).
+here = os.path.dirname(os.path.abspath(__file__))
+for robo_repo in (os.path.normpath(os.path.join(here, '..', 'robolectric')),
+                  os.path.normpath(os.path.join(here, '..', '..', 'robolectric-windows-arm64'))):
+    if os.path.isfile(os.path.join(robo_repo, 'dist', 'robolectric-windows-arm64.jar')):
+        put(os.path.join(robo_repo, 'dist', 'robolectric-windows-arm64.jar'),
+            os.path.join(O, 'plugins', 'robolectric-arm64', 'robolectric-windows-arm64.jar'), need_arm64=False)
+        put(os.path.join(robo_repo, 'gradle', 'android-studio-arm64-robolectric.init.gradle'),
+            os.path.join(O, 'plugins', 'robolectric-arm64', 'android-studio-arm64-robolectric.init.gradle'), need_arm64=False)
+        break
+
 # 6. Launcher: IntelliJ's ARM64 launcher with Studio's icons and version resource.
 RT_ICON, RT_GROUP_ICON, RT_VERSION = 3, 14, 16
 k32 = ctypes.WinDLL('kernel32', use_last_error=True)
