@@ -1,9 +1,9 @@
 ; ============================================================================
 ; Android Studio 2026.2.3 (Windows ARM64) NSIS Setup Script
 ; Built for Windows on ARM (Snapdragon X Elite / X Plus / ARM64 PCs)
-; Includes Native ARM64 Layoutlib & Compose Previews Pre-Configured
+; Includes Native ARM64 Layoutlib, Compose Previews & Robolectric Pre-Configured
 ; Unofficial, independent build. Not affiliated with Google.
-; Includes the Windows ARM64 Android Emulator (WHPX)
+; Includes the Windows ARM64 Android Emulator (WHPX) & Native Robolectric Runtime
 ; ============================================================================
 
 !include "MUI2.nsh"
@@ -17,12 +17,14 @@ OutFile "AndroidStudio-2026.2.3-Windows-ARM64-Setup.exe"
 InstallDir "$PROGRAMFILES64\Android\Android Studio"
 InstallDirRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\App Paths\studio64.exe" "Path"
 !ifdef TESTBUILD
-  ; Payload test only: unprivileged, and never touches the real SDK.
+  ; Payload test only: unprivileged, and never touches the real SDK or user Gradle dir.
   RequestExecutionLevel user
   !define SDK_ROOT "$INSTDIR\test-sdk"
+  !define GRADLE_INIT_DIR "$INSTDIR\test-gradle\init.d"
 !else
   RequestExecutionLevel admin
   !define SDK_ROOT "$LOCALAPPDATA\Android\Sdk"
+  !define GRADLE_INIT_DIR "$PROFILE\.gradle\init.d"
 !endif
 
 ; Fast solid zlib container compression (studio.7z is already LZMA-compressed)
@@ -177,6 +179,20 @@ Section "Android Studio Core" SecCore
     MessageBox MB_OK|MB_ICONSTOP "Android Emulator extraction failed with exit code $0."
     Abort
   ${EndIf}
+
+  ; Native Windows ARM64 Robolectric runtime hook for Gradle unit tests
+  ${If} ${FileExists} "${SDK_ROOT}\emulator\robolectric-arm64\android-studio-arm64-robolectric.init.gradle"
+    DetailPrint "Configuring native ARM64 Robolectric support for Gradle..."
+    FileOpen $2 "${SDK_ROOT}\emulator\robolectric-arm64\studio-install-dir.txt" w
+    FileWrite $2 "$INSTDIR"
+    FileClose $2
+    CreateDirectory "${GRADLE_INIT_DIR}"
+    CopyFiles /SILENT "${SDK_ROOT}\emulator\robolectric-arm64\android-studio-arm64-robolectric.init.gradle" "${GRADLE_INIT_DIR}\android-studio-arm64-robolectric.init.gradle"
+  ${ElseIf} ${FileExists} "$INSTDIR\plugins\robolectric-arm64\android-studio-arm64-robolectric.init.gradle"
+    DetailPrint "Configuring native ARM64 Robolectric support for Gradle..."
+    CreateDirectory "${GRADLE_INIT_DIR}"
+    CopyFiles /SILENT "$INSTDIR\plugins\robolectric-arm64\android-studio-arm64-robolectric.init.gradle" "${GRADLE_INIT_DIR}\android-studio-arm64-robolectric.init.gradle"
+  ${EndIf}
   SetShellVarContext all
 
   ; Device frames. Studio's WebP decoder is x64 only and cannot load on ARM64, so studio.7z
@@ -319,11 +335,12 @@ Section "Uninstall"
   DeleteRegKey HKLM "SOFTWARE\Android\Android Studio"
   DeleteRegKey HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AndroidStudioARM64"
   
-  ; Remove the bundled emulator; never the SDK, its system images or the user's AVDs.
+  ; Remove the bundled emulator and Gradle Robolectric hook; never the SDK, its system images or the user's AVDs.
   SetShellVarContext current
   ${If} ${FileExists} "$LOCALAPPDATA\Android\Sdk\emulator\whpx_bridge\*.*"
     RMDir /r "$LOCALAPPDATA\Android\Sdk\emulator"
   ${EndIf}
+  Delete "$PROFILE\.gradle\init.d\android-studio-arm64-robolectric.init.gradle"
   SetShellVarContext all
 
   ; Remove Installation Files

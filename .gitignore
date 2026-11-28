@@ -1,10 +1,13 @@
 *.class
 *.exe
 *.dll
+*.jar
 *.log
 *.dat
 *.bak*
 __pycache__/
+robolectric/build/
+robolectric/dist/
 whpx_init
 whpx_daemon
 gfx_forwarder
