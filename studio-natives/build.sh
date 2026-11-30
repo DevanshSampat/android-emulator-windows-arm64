@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build ARM64 replacements for small x64-only JNI libraries in Android Studio's plugins.
+# Build ARM64 replacements for small x64-only JNI libraries and helpers in Android Studio.
 #
 # usage: studio-natives/build.sh <idea>
 #   <idea>  IntelliJ IDEA for Windows ARM64, extracted (for jbr/include/jni.h)
@@ -13,6 +13,8 @@
 #   webp_jni.dll         plugins/webp/lib/libwebp/win      WebP decode and encode (libwebp + its SWIG JNI wrapper)
 #   ots_jni.dll          plugins/android/resources/native  font sanitizing (OpenType Sanitizer)
 #   jni_object_tagger.dll plugins/android/resources/native JVMTI agent for Studio's own memory reports
+#   video_decoder.dll    plugins/android/resources/native  hardware video decoding for device mirroring
+#   profiler.exe         bin                               standalone Profiler launcher
 set -euo pipefail
 
 LLVM_MINGW=20261117
@@ -27,7 +29,7 @@ BROTLI_SHA256=98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f
 WOFF2=1.0.2     # the version and hash OTS's own google-woff2.wrap pins
 WOFF2_SHA256=add272bb09e6384a4833ffca4896350fdb16e0ca22df68c0384773c67a175594
 
-[ $# -eq 1 ] || { sed -n '2,15p' "$0"; exit 2; }
+[ $# -eq 1 ] || { sed -n '2,17p' "$0"; exit 2; }
 IDEA=$(realpath "$1")
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-$HERE/build}
@@ -119,5 +121,23 @@ $CXX -O2 -s -shared -static -Iinclude -Wl,--no-insert-timestamp \
     "$HERE/jni_object_tagger/jniObjectTagger.cpp" -o tmp/jni_object_tagger.dll
 mv tmp/jni_object_tagger.dll "$DIST/plugins/android/resources/native/jni_object_tagger.dll"
 echo "built plugins/android/resources/native/jni_object_tagger.dll"
+
+# video_decoder.dll: Google's own source (video_decoder/, see its README), Studio's hardware video
+# decoder for device mirroring through Media Foundation (OsVideoDecoder), linked as Google links it.
+# neon-nv12.patch adds a bit-identical NEON NV12 -> BGRA conversion; libcxx_compat.h lets the source's
+# MinGW (libstdc++) block compile against llvm-mingw's libc++.
+rm -rf video_decoder && mkdir video_decoder && cp "$HERE/video_decoder/VideoDecoderWin.cc" video_decoder/
+patch -s -p1 -d video_decoder --no-backup-if-mismatch < "$HERE/video_decoder/neon-nv12.patch"
+$CXX -O2 -std=c++20 -s -shared -static -DNDEBUG -Iinclude -include "$HERE/video_decoder/libcxx_compat.h" \
+    -Wl,--no-insert-timestamp video_decoder/VideoDecoderWin.cc -lmfplat -lmfuuid -lole32 -ld3d11 -o tmp/video_decoder.dll
+mv tmp/video_decoder.dll "$DIST/plugins/android/resources/native/video_decoder.dll"
+echo "built plugins/android/resources/native/video_decoder.dll"
+
+# bin/profiler.exe: the standalone Profiler launcher (profiler/profiler.c). installer/assemble_studio.py
+# gives it the icons and manifest of Google's.
+mkdir -p "$DIST/bin"
+$CC -O2 -s -municode -mwindows -Wl,--no-insert-timestamp "$HERE/profiler/profiler.c" -o tmp/profiler.exe
+mv tmp/profiler.exe "$DIST/bin/profiler.exe"
+echo "built bin/profiler.exe"
 
 echo "done: $DIST"

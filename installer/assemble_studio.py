@@ -243,6 +243,22 @@ for target, source in (('studio64.exe', 'idea64.exe'), ('studio.exe', 'idea.exe'
         sys.exit(target + ' is not ARM64 after patching')
     print('launcher %s: %d resources replaced by %d from Studio' % (target, len(old), len(new)))
 
+# 6b. bin/profiler.exe, the standalone Profiler launcher, comes from studio-natives (step 5d) and gets
+# the icons and manifest of Google's.
+RT_MANIFEST = 24
+exe = os.path.join(O, 'bin', 'profiler.exe')
+if machine(exe) != ARM64:
+    sys.exit('bin/profiler.exe is not ARM64: studio-natives/dist is missing it')
+hu = k32.BeginUpdateResourceW(exe, False)
+new = resources(os.path.join(S, 'bin', 'profiler.exe'), (RT_ICON, RT_GROUP_ICON, RT_MANIFEST))
+for t, n, lang, data in new:
+    buf = ctypes.create_string_buffer(data, len(data))
+    if not k32.UpdateResourceW(hu, t, n, lang, buf, len(data)):
+        sys.exit('UpdateResource failed (%d)' % ctypes.get_last_error())
+if not k32.EndUpdateResourceW(hu, False):
+    sys.exit('EndUpdateResource failed (%d)' % ctypes.get_last_error())
+print('launcher profiler.exe: %d resources from Studio' % len(new))
+
 # 7. About screen label, so the build is not mistaken for Google's.
 jar = os.path.join(O, 'lib', 'resources.jar')
 entry = 'idea/AndroidStudioApplicationInfo.xml'
@@ -324,14 +340,9 @@ else:
 print('Compose panels: native swapchain (' + SWING_PROP + '=false)')
 
 # 8. Nothing that loads into the IDE process may be x64 unless listed here as unavailable.
-UNAVAILABLE = {  # no ARM64 build exists; the feature is missing, as in earlier releases
-    'plugins/android/resources/native/jni_object_tagger.dll',
-    # Rabbit 3: Studio's font sanitizer (OpenType Sanitizer). Without it, font downloads and the
-    # font editor report that the sanitizer is unavailable.
-    'plugins/android/resources/native/ots_jni.dll',
-    'plugins/android/resources/native/video_decoder.dll',
+UNAVAILABLE = {
+    # Used by simpleperf's Python scripts through ctypes, never by Studio, which runs simpleperf.exe.
     'plugins/android/resources/simpleperf/windows-x86_64/libsimpleperf_report.dll',
-    'plugins/webp/lib/libwebp/win/webp_jni.dll',
 }
 problems = []
 for d, _, fs in os.walk(O):

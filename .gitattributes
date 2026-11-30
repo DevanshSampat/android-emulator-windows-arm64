@@ -1,3 +1,6 @@
 # Shell scripts run in Linux/WSL: keep LF even when Git converts line endings on Windows.
 ffmpeg/*.sh text eol=lf
 studio-natives/*.sh text eol=lf
+# Google's decoder source and the patch applied to it in WSL: keep LF so the patch applies.
+studio-natives/video_decoder/VideoDecoderWin.cc text eol=lf
+studio-natives/video_decoder/*.patch text eol=lf
