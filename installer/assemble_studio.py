@@ -226,6 +226,49 @@ with open(pinfo, 'w', encoding='utf8') as f:
     json.dump(pdata, f, indent=2)
 print('flags off:', ', '.join(FLAGS_OFF))
 
+# 7c. Compose tool windows (the Gemini agent panel and other Jewel panels) draw into Swing by
+# default: skiko renders each frame on the GPU, copies it back to system memory and Swing paints it
+# with GDI. On Windows ARM64 that copy holds them near 60 fps with uneven pacing. Turned off, skiko
+# presents through its own Direct3D 12 swapchain, synced to the display's refresh rate (120 Hz on
+# most Snapdragon X laptops). Studio turns the copy path on in three places, and all three must
+# change: product-info.json and studio.bat pass it on the command line, and Jewel sets it again at
+# runtime (enableNewSwingCompositing, called before the Gemini panel is created). Jewel's call is
+# pointed at an unused property name of the same length, so the class file layout is unchanged.
+SWING_PROP = 'compose.swing.render.on.graphics'
+with open(pinfo, encoding='utf8') as f:
+    pdata = json.load(f)
+for launch in pdata.get('launch', []):
+    args = launch.setdefault('additionalJvmArguments', [])
+    args[:] = [x for x in args if not x.startswith('-D' + SWING_PROP + '=')] + ['-D' + SWING_PROP + '=false']
+with open(pinfo, 'w', encoding='utf8') as f:
+    json.dump(pdata, f, indent=2)
+bat = os.path.join(O, 'bin', 'studio.bat')
+with open(bat, 'rb') as f:
+    text = f.read()
+text = text.replace(('-D' + SWING_PROP + '=true').encode(), ('-D' + SWING_PROP + '=false').encode())
+if ('-D' + SWING_PROP + '=').encode() in text.replace(('-D' + SWING_PROP + '=false').encode(), b''):
+    sys.exit('studio.bat sets ' + SWING_PROP + ' to a value this script does not expect')
+with open(bat, 'wb') as f:
+    f.write(text)
+jar = os.path.join(O, 'lib', 'intellij.platform.jewel.foundation.jar')
+entry = 'org/jetbrains/jewel/foundation/CompatibilityKt.class'
+src = zipfile.ZipFile(jar)
+cls = src.read(entry)
+unused = (SWING_PROP[:-1] + 'z').encode()
+if cls.count(SWING_PROP.encode()) == 1:
+    cls = cls.replace(SWING_PROP.encode(), unused)
+    tmp = jar + '.tmp'
+    with zipfile.ZipFile(tmp, 'w') as dst:
+        for zi in src.infolist():
+            dst.writestr(zi, cls if zi.filename == entry else src.read(zi.filename), compress_type=zi.compress_type)
+    src.close()
+    os.replace(tmp, jar)
+elif cls.count(unused) == 1:
+    src.close()  # already done
+else:
+    sys.exit('Jewel no longer sets ' + SWING_PROP + ' in ' + entry + ' as expected; check this step')
+print('Compose panels: native swapchain (' + SWING_PROP + '=false)')
+
 # 8. Nothing that loads into the IDE process may be x64 unless listed here as unavailable.
 UNAVAILABLE = {  # no ARM64 build exists; the feature is missing, as in earlier releases
     'plugins/android/resources/native/image_converter.dll',
