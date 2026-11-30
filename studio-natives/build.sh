@@ -10,9 +10,12 @@
 #
 # Libraries (see README.md):
 #   image_converter.dll  plugins/android/resources/native  emulator frames, RGB888 -> ARGB (NEON)
+#   webp_jni.dll         plugins/webp/lib/libwebp/win      WebP decode and encode (libwebp + its SWIG JNI wrapper)
 set -euo pipefail
 
 LLVM_MINGW=20261117
+LIBWEBP=1.6.0
+LIBWEBP_SHA256=e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564
 
 [ $# -eq 1 ] || { sed -n '2,12p' "$0"; exit 2; }
 IDEA=$(realpath "$1")
@@ -58,5 +61,17 @@ dll() {  # name, destination folder in Studio, sources...
 cc -O2 -Ihost-include "$HERE/image_converter/test.c" "$HERE/image_converter/image_converter.c" -o image_converter_test
 ./image_converter_test
 dll image_converter.dll plugins/android/resources/native "$HERE/image_converter/image_converter.c"
+
+# webp_jni.dll: libwebp's own Java wrapper (swig/libwebp_java_wrap.c), which Studio's
+# com.google.webp.libwebpJNI binds to, linked with libwebp's decoder, encoder and sharpyuv.
+# NEON is enabled by libwebp itself on aarch64.
+WEBP=libwebp-$LIBWEBP
+if [ ! -f "$WEBP/swig/libwebp_java_wrap.c" ]; then
+    curl -fL -o webp.tar.gz "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/$WEBP.tar.gz"
+    echo "$LIBWEBP_SHA256  webp.tar.gz" | sha256sum -c -
+    rm -rf "$WEBP" && tar xzf webp.tar.gz && rm webp.tar.gz
+fi
+dll webp_jni.dll plugins/webp/lib/libwebp/win -I"$WEBP" -I"$WEBP/src" -Wno-unused-function \
+    "$WEBP/swig/libwebp_java_wrap.c" "$WEBP"/src/{dec,dsp,enc,utils}/*.c "$WEBP"/sharpyuv/*.c
 
 echo "done: $DIST"
