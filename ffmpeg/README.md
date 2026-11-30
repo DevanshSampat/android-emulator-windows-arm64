@@ -29,5 +29,6 @@ ffmpeg/build.sh <google-studio> <idea-arm64>    # Linux or WSL; writes ffmpeg/di
 `javacpp-*-windows-x86_64.jar`, under `windows-arm64` folders, so the plugin's classpath is unchanged.
 It stops if `dist/` is missing.
 
-`video_decoder.dll`, Studio's optional decoder that uses the operating system, stays x64 only; Studio
-falls back to FFmpeg when it can't load it.
+When `video_decoder.dll` (`../studio-natives`) loads, Studio decodes mirrored video with the
+operating system's hardware decoder instead, and keeps FFmpeg for the codecs that decoder lacks and
+for audio.

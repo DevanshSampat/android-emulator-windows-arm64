@@ -101,7 +101,8 @@ platform build, plus ARM64 Layoutlib from
 [layoutlib-windows-arm64](https://github.com/DevanshSampat/layoutlib-windows-arm64) and a native
 ARM64 Robolectric runtime (`robolectric/`) that reuses Layoutlib's `libandroid_runtime.dll` for
 unit tests, ARM64 FFmpeg and JavaCPP libraries for device mirroring (`ffmpeg/`), and ARM64
-builds of small x64-only JNI libraries, such as the emulator frame converter and the WebP codec
+builds of small x64-only JNI libraries and helpers, such as the emulator frame converter, the WebP
+codec, the hardware video decoder for device mirroring and the standalone Profiler launcher
 (`studio-natives/`).
 Google's Java code is used unchanged. Compose tool windows, such as the Gemini agent
 panel, are set to present through Skiko's own Direct3D 12 swapchain instead of copying each frame
