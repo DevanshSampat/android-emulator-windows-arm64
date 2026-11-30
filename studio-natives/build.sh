@@ -11,13 +11,22 @@
 # Libraries (see README.md):
 #   image_converter.dll  plugins/android/resources/native  emulator frames, RGB888 -> ARGB (NEON)
 #   webp_jni.dll         plugins/webp/lib/libwebp/win      WebP decode and encode (libwebp + its SWIG JNI wrapper)
+#   ots_jni.dll          plugins/android/resources/native  font sanitizing (OpenType Sanitizer)
 set -euo pipefail
 
 LLVM_MINGW=20261117
 LIBWEBP=1.6.0
 LIBWEBP_SHA256=e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564
+OTS=9.3.0
+OTS_SHA256=23814f8e90ee77379f54e86a012c09bba2d133940e5257546b29cf087a73beec
+ZLIB=1.3.2      # the version and hash OTS's own zlib.wrap pins
+ZLIB_SHA256=d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3
+BROTLI=1.2.1
+BROTLI_SHA256=98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f
+WOFF2=1.0.2     # the version and hash OTS's own google-woff2.wrap pins
+WOFF2_SHA256=add272bb09e6384a4833ffca4896350fdb16e0ca22df68c0384773c67a175594
 
-[ $# -eq 1 ] || { sed -n '2,12p' "$0"; exit 2; }
+[ $# -eq 1 ] || { sed -n '2,14p' "$0"; exit 2; }
 IDEA=$(realpath "$1")
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-$HERE/build}
@@ -34,6 +43,7 @@ if [ ! -x "$TC/bin/aarch64-w64-mingw32-clang" ]; then
 fi
 export PATH=$WORK/$TC/bin:$PATH
 CC=aarch64-w64-mingw32-clang
+CXX=aarch64-w64-mingw32-clang++
 mkdir -p include && cp "$IDEA/jbr/include/jni.h" "$IDEA/jbr/include/win32/jni_md.h" include/
 
 # Host build of the same sources for the tests (a stand-in jni_md.h; the tests call no JNI).
@@ -47,6 +57,15 @@ typedef int jint;
 typedef long long jlong;
 typedef signed char jbyte;
 EOF
+
+fetch() {  # folder, url, sha256: downloads and unpacks a source release once, checking its hash
+    local dir=$1 url=$2 sha=$3
+    [ -d "$dir" ] && return
+    curl -fL -o src.tar "$url"
+    echo "$sha  src.tar" | sha256sum -c -
+    rm -rf "$dir.tmp" && mkdir "$dir.tmp" && tar xf src.tar -C "$dir.tmp" --strip-components=1
+    mv "$dir.tmp" "$dir" && rm src.tar
+}
 
 rm -rf "$DIST"
 dll() {  # name, destination folder in Studio, sources...
@@ -66,12 +85,31 @@ dll image_converter.dll plugins/android/resources/native "$HERE/image_converter/
 # com.google.webp.libwebpJNI binds to, linked with libwebp's decoder, encoder and sharpyuv.
 # NEON is enabled by libwebp itself on aarch64.
 WEBP=libwebp-$LIBWEBP
-if [ ! -f "$WEBP/swig/libwebp_java_wrap.c" ]; then
-    curl -fL -o webp.tar.gz "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/$WEBP.tar.gz"
-    echo "$LIBWEBP_SHA256  webp.tar.gz" | sha256sum -c -
-    rm -rf "$WEBP" && tar xzf webp.tar.gz && rm webp.tar.gz
-fi
+fetch "$WEBP" "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/$WEBP.tar.gz" "$LIBWEBP_SHA256"
 dll webp_jni.dll plugins/webp/lib/libwebp/win -I"$WEBP" -I"$WEBP/src" -Wno-unused-function \
     "$WEBP/swig/libwebp_java_wrap.c" "$WEBP"/src/{dec,dsp,enc,utils}/*.c "$WEBP"/sharpyuv/*.c
+
+# ots_jni.dll: OpenType Sanitizer with zlib (WOFF) and brotli + woff2 (WOFF2), statically linked,
+# built like OTS's meson defaults (gvar synthesis, COLR cycle check) but without Graphite tables,
+# as Google's ots_jni.dll is. ots_jni/ots_jni.cc is the JNI entry point.
+fetch ots-$OTS "https://github.com/khaledhosny/ots/releases/download/v$OTS/ots-$OTS.tar.xz" "$OTS_SHA256"
+fetch zlib-$ZLIB "https://github.com/madler/zlib/releases/download/v$ZLIB/zlib-$ZLIB.tar.xz" "$ZLIB_SHA256"
+fetch brotli-$BROTLI "https://github.com/google/brotli/archive/refs/tags/v$BROTLI.tar.gz" "$BROTLI_SHA256"
+fetch woff2-$WOFF2 "https://github.com/google/woff2/archive/v$WOFF2.tar.gz" "$WOFF2_SHA256"
+rm -rf ots-obj && mkdir ots-obj
+for f in zlib-$ZLIB/{adler32,crc32,inffast,inflate,inftrees,uncompr,zutil}.c \
+        brotli-$BROTLI/c/common/*.c brotli-$BROTLI/c/dec/*.c; do
+    $CC -O2 -Ibrotli-$BROTLI/c/include -c "$f" -o "ots-obj/$(echo "$f" | tr / _).o"
+done
+for f in woff2-$WOFF2/src/{woff2_dec,woff2_common,woff2_out,table_tags,variable_length}.cc \
+        $(ls ots-$OTS/src/*.cc | grep -v -E '/(feat|glat|gloc|sile|silf|sill)\.cc$') "$HERE/ots_jni/ots_jni.cc"; do
+    $CXX -O2 -std=c++14 -Iinclude -Iots-$OTS/include -Iots-$OTS/src -Iwoff2-$WOFF2/include \
+        -Ibrotli-$BROTLI/c/include -Izlib-$ZLIB -DOTS_SYNTHESIZE_MISSING_GVAR=1 -DOTS_COLR_CYCLE_CHECK=1 \
+        -Wno-unused-parameter -c "$f" -o "ots-obj/$(echo "$f" | tr / _).o"
+done
+mkdir -p "$DIST/plugins/android/resources/native" tmp
+$CXX -s -shared -static -Wl,--no-insert-timestamp ots-obj/*.o -o tmp/ots_jni.dll
+mv tmp/ots_jni.dll "$DIST/plugins/android/resources/native/ots_jni.dll"
+echo "built plugins/android/resources/native/ots_jni.dll"
 
 echo "done: $DIST"
