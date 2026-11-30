@@ -5233,6 +5233,9 @@ public class WhpxEmulatorBridge {
     private static volatile boolean spOn;
     private static long spCheck, spWin, spLast, spBuild, spSend, spBuildMax, spSendMax, spGapMax;
     private static int spPush, spSrc0;
+    // Polls skipped because gRPC could not take another frame (Studio behind), for the stats line.
+    private static volatile long streamNotReady;
+    private static long spNotReady0;
 
     private static void pushFrame(ImageFormat req, StreamObserver<Image> resp, int seq) {
         long t0 = System.nanoTime();
@@ -5244,7 +5247,7 @@ public class WhpxEmulatorBridge {
         long t2 = System.nanoTime();
         synchronized (SP_LOCK) {
             int src = frameMbb != null ? frameMbb.getInt(0) : 0;
-            if (spWin == 0) { spWin = t0; spSrc0 = src; }
+            if (spWin == 0) { spWin = t0; spSrc0 = src; spNotReady0 = streamNotReady; }
             spPush++;
             spBuild += t1 - t0; spBuildMax = Math.max(spBuildMax, t1 - t0);
             spSend += t2 - t1; spSendMax = Math.max(spSendMax, t2 - t1);
@@ -5252,8 +5255,8 @@ public class WhpxEmulatorBridge {
             spLast = t0;
             if (t2 - spWin >= 1000000000L) {
                 String line = String.format(java.util.Locale.ROOT,
-                    "%tT pushed=%d rendered=%d build=%.2f/%.2fms send=%.2f/%.2fms gapMax=%.1fms size=%dx%d fmt=%s bytes=%d heapMB=%d%n",
-                    new java.util.Date(), spPush, src - spSrc0, spBuild / 1e6 / spPush, spBuildMax / 1e6,
+                    "%tT pushed=%d rendered=%d notReady=%d build=%.2f/%.2fms send=%.2f/%.2fms gapMax=%.1fms size=%dx%d fmt=%s bytes=%d heapMB=%d%n",
+                    new java.util.Date(), spPush, src - spSrc0, streamNotReady - spNotReady0, spBuild / 1e6 / spPush, spBuildMax / 1e6,
                     spSend / 1e6 / spPush, spSendMax / 1e6, spGapMax / 1e6, img.getWidth(), img.getHeight(),
                     req.getFormat(), img.getImage().size(),
                     (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) >> 20);
@@ -6362,7 +6365,16 @@ public class WhpxEmulatorBridge {
 
                         long now = System.currentTimeMillis();
 
-
+                        // Flow control: a frame is ~4 MB. While the transport can't take another,
+                        // skip (the newest frame goes out once it can). Sending regardless queued
+                        // frames in direct memory whenever Studio fell behind, until "Cannot
+                        // reserve ... direct buffer memory" ended the stream: jitter, then a freeze.
+                        if (resp instanceof com.android.tools.idea.io.grpc.stub.ServerCallStreamObserver
+                                && !((com.android.tools.idea.io.grpc.stub.ServerCallStreamObserver<Image>) resp).isReady()) {
+                            streamNotReady++;
+                            Thread.sleep(1);
+                            continue;
+                        }
 
                         if (lastPushedSeq == -1) {
 

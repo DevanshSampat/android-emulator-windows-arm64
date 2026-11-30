@@ -8,6 +8,10 @@
 __pycache__/
 robolectric/build/
 robolectric/dist/
+ffmpeg/build/
+ffmpeg/dist/
+studio-natives/build/
+studio-natives/dist/
 whpx_init
 whpx_daemon
 gfx_forwarder

@@ -126,7 +126,58 @@ for robo_repo in (os.path.normpath(os.path.join(here, '..', 'robolectric')),
             os.path.join(O, 'plugins', 'robolectric-arm64', 'android-studio-arm64-robolectric.init.gradle'), need_arm64=False)
         break
 
-# 6. Launcher: IntelliJ's ARM64 launcher with Studio's icons and version resource.
+# 5c. Device mirroring decodes the device's screen and audio with bytedeco's FFmpeg, whose jars
+# carry natives for windows-x86_64 only; on ARM64 JavaCPP finds nothing and the Running Devices
+# panel fails with "Failed to initialize the device agent". Add the ARM64 FFmpeg and JNI libraries
+# and JavaCPP's windows-arm64 properties, built by ../ffmpeg/build.sh, to the same jars under
+# windows-arm64 folders, so the plugin's classpath does not change.
+ffdist = os.path.normpath(os.path.join(here, '..', 'ffmpeg', 'dist'))
+if not os.path.isdir(ffdist):
+    sys.exit('missing ' + ffdist + ': run ffmpeg/build.sh <studio> <idea> first (device mirroring needs it)')
+add = {}
+for d, _, fs in os.walk(ffdist):
+    for f in fs:
+        p = os.path.join(d, f)
+        if f.lower().endswith('.dll') and machine(p) != ARM64:
+            sys.exit('not ARM64: ' + p)
+        add[os.path.relpath(p, ffdist).replace(os.sep, '/')] = p
+alib = os.path.join(O, 'plugins', 'android', 'lib')
+for prefix, pattern in (('org/bytedeco/ffmpeg/', 'ffmpeg-'), ('org/bytedeco/javacpp/', 'javacpp-')):
+    found = [f for f in os.listdir(alib) if f.startswith(pattern) and f.endswith('-windows-x86_64.jar')]
+    if len(found) != 1:
+        sys.exit('expected one ' + pattern + '*-windows-x86_64.jar in ' + alib + ', found ' + str(found))
+    jar = os.path.join(alib, found[0])
+    mine = {k: v for k, v in add.items() if k.startswith(prefix)}
+    if not mine:
+        sys.exit('nothing in ' + ffdist + ' for ' + found[0])
+    src = zipfile.ZipFile(jar)
+    tmp = jar + '.tmp'
+    with zipfile.ZipFile(tmp, 'w') as dst:
+        for zi in src.infolist():
+            if zi.filename in mine or '/windows-arm64/' in zi.filename:
+                continue
+            dst.writestr(zi, src.read(zi.filename), compress_type=zi.compress_type)
+        for arc in sorted(mine):
+            dst.write(mine[arc], arc, compress_type=zipfile.ZIP_DEFLATED)
+    src.close()
+    os.replace(tmp, jar)
+    print('device mirroring:', found[0], '+', len(mine), 'windows-arm64 entries')
+
+# 5d. ARM64 builds of small x64-only JNI libraries, from ../studio-natives/build.sh. Its dist folder
+# is laid out like Studio's; each file must replace one Google ships.
+snd = os.path.normpath(os.path.join(here, '..', 'studio-natives', 'dist'))
+if not os.path.isdir(snd):
+    sys.exit('missing ' + snd + ': run studio-natives/build.sh <idea> first')
+for d, _, fs in os.walk(snd):
+    for f in fs:
+        rel = os.path.relpath(os.path.join(d, f), snd)
+        if not os.path.isfile(os.path.join(O, rel)):
+            sys.exit('studio-natives: ' + rel + ' is not in Studio; nothing to replace')
+        put(os.path.join(d, f), os.path.join(O, rel))
+        print('studio-natives:', rel.replace(os.sep, '/'))
+
+# 6. Launchers: IntelliJ's ARM64 launchers with Studio's icons and version resources. Studio ships
+# the same launcher twice, as studio64.exe and studio.exe, like IntelliJ's idea64.exe and idea.exe.
 RT_ICON, RT_GROUP_ICON, RT_VERSION = 3, 14, 16
 k32 = ctypes.WinDLL('kernel32', use_last_error=True)
 k32.LoadLibraryExW.restype = wintypes.HMODULE
@@ -174,22 +225,23 @@ def resources(path, types):
     return out
 
 
-exe = os.path.join(O, 'bin', 'studio64.exe')
-shutil.copy2(os.path.join(I, 'bin', 'idea64.exe'), exe)
-old = resources(exe, (RT_ICON, RT_GROUP_ICON, RT_VERSION))
-new = resources(os.path.join(S, 'bin', 'studio64.exe'), (RT_ICON, RT_GROUP_ICON, RT_VERSION))
-hu = k32.BeginUpdateResourceW(exe, False)
-for t, n, lang, _ in old:
-    k32.UpdateResourceW(hu, t, n, lang, None, 0)
-for t, n, lang, data in new:
-    buf = ctypes.create_string_buffer(data, len(data))
-    if not k32.UpdateResourceW(hu, t, n, lang, buf, len(data)):
-        sys.exit('UpdateResource failed (%d)' % ctypes.get_last_error())
-if not k32.EndUpdateResourceW(hu, False):
-    sys.exit('EndUpdateResource failed (%d)' % ctypes.get_last_error())
-if machine(exe) != ARM64:
-    sys.exit('launcher is not ARM64 after patching')
-print('launcher: %d resources replaced by %d from Studio' % (len(old), len(new)))
+for target, source in (('studio64.exe', 'idea64.exe'), ('studio.exe', 'idea.exe')):
+    exe = os.path.join(O, 'bin', target)
+    shutil.copy2(os.path.join(I, 'bin', source), exe)
+    old = resources(exe, (RT_ICON, RT_GROUP_ICON, RT_VERSION))
+    new = resources(os.path.join(S, 'bin', target), (RT_ICON, RT_GROUP_ICON, RT_VERSION))
+    hu = k32.BeginUpdateResourceW(exe, False)
+    for t, n, lang, _ in old:
+        k32.UpdateResourceW(hu, t, n, lang, None, 0)
+    for t, n, lang, data in new:
+        buf = ctypes.create_string_buffer(data, len(data))
+        if not k32.UpdateResourceW(hu, t, n, lang, buf, len(data)):
+            sys.exit('UpdateResource failed (%d)' % ctypes.get_last_error())
+    if not k32.EndUpdateResourceW(hu, False):
+        sys.exit('EndUpdateResource failed (%d)' % ctypes.get_last_error())
+    if machine(exe) != ARM64:
+        sys.exit(target + ' is not ARM64 after patching')
+    print('launcher %s: %d resources replaced by %d from Studio' % (target, len(old), len(new)))
 
 # 7. About screen label, so the build is not mistaken for Google's.
 jar = os.path.join(O, 'lib', 'resources.jar')
@@ -219,6 +271,8 @@ pinfo = os.path.join(O, 'product-info.json')
 with open(pinfo, encoding='utf8') as f:
     pdata = json.load(f)
 for launch in pdata.get('launch', []):
+    if launch.get('os') == 'Windows':
+        launch['arch'] = 'aarch64'  # as in IntelliJ for Windows ARM64; Toolbox and the updater read it
     args = launch.setdefault('additionalJvmArguments', [])
     for flag in FLAGS_OFF:
         args[:] = [x for x in args if not x.startswith('-D' + flag + '=')] + ['-D' + flag + '=false']
@@ -271,7 +325,6 @@ print('Compose panels: native swapchain (' + SWING_PROP + '=false)')
 
 # 8. Nothing that loads into the IDE process may be x64 unless listed here as unavailable.
 UNAVAILABLE = {  # no ARM64 build exists; the feature is missing, as in earlier releases
-    'plugins/android/resources/native/image_converter.dll',
     'plugins/android/resources/native/jni_object_tagger.dll',
     # Rabbit 3: Studio's font sanitizer (OpenType Sanitizer). Without it, font downloads and the
     # font editor report that the sanitizer is unavailable.
