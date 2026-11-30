@@ -16,8 +16,9 @@ Google's Java code is used unchanged: it is the same on every platform. Only the
 into the IDE's own process have to be ARM64: the Java runtime, the launcher and its helpers, and the
 JNI libraries. Each one is taken from IntelliJ only after checking that IntelliJ is on the same
 platform build, so the native and Java halves match. clangd and LLDB come from CLion, which runs the
-same C++ and debugger code as Studio. Other programs Studio starts as separate processes (simpleperf,
-the trace processor, llama-server) stay x64 and run under emulation.
+same C++ and debugger code as Studio; the Profiler's trace processor and traceconv are built from
+Perfetto (../perfetto). simpleperf and the Gemini plugin's llama-server, which Studio starts as separate
+processes, stay x64 and run under emulation.
 """
 import argparse
 import ctypes
@@ -185,6 +186,19 @@ for d, _, fs in os.walk(snd):
             sys.exit('studio-natives: ' + rel + ' is not in Studio; nothing to replace')
         put(os.path.join(d, f), os.path.join(O, rel))
         print('studio-natives:', rel.replace(os.sep, '/'))
+
+# 5e. ARM64 builds of the Profiler's Perfetto tools (trace_processor_daemon, traceconv), from
+# ../perfetto/build.py. Like studio-natives, each file must replace one Google ships.
+pd = os.path.normpath(os.path.join(here, '..', 'perfetto', 'dist'))
+if not os.path.isdir(pd):
+    sys.exit('missing ' + pd + ': run perfetto/build.py first')
+for d, _, fs in os.walk(pd):
+    for f in fs:
+        rel = os.path.relpath(os.path.join(d, f), pd)
+        if not os.path.isfile(os.path.join(O, rel)):
+            sys.exit('perfetto: ' + rel + ' is not in Studio; nothing to replace')
+        put(os.path.join(d, f), os.path.join(O, rel))
+        print('perfetto:', rel.replace(os.sep, '/'))
 
 # 6. Launchers: IntelliJ's ARM64 launchers with Studio's icons and version resources. Studio ships
 # the same launcher twice, as studio64.exe and studio.exe, like IntelliJ's idea64.exe and idea.exe.

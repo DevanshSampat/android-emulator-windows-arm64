@@ -106,7 +106,8 @@ codec, the hardware video decoder for device mirroring and the standalone Profil
 (`studio-natives/`).
 The tools Studio starts for C/C++ are ARM64 too: clangd and LLDB (its debugger frontend, `liblldb`
 and Python) come from CLion for Windows ARM64 on the same platform build, since Studio's C/C++
-support and native debugger are CLion's.
+support and native debugger are CLion's. So are the Profiler's trace processor and trace converter,
+built from Perfetto the way Studio's own build does (`perfetto/`).
 Google's Java code is used unchanged. Compose tool windows, such as the Gemini agent
 panel, are set to present through Skiko's own Direct3D 12 swapchain instead of copying each frame
 into Swing, so they run at the display's refresh rate; this takes a launch option and a one-string
@@ -118,6 +119,12 @@ First build the native libraries, on Linux or in WSL (see `ffmpeg/README.md` and
 ```bash
 ffmpeg/build.sh <google-studio> <idea-arm64>
 studio-natives/build.sh <idea-arm64>
+```
+
+and the Perfetto tools, on Windows ARM64 (see `perfetto/README.md`):
+
+```bat
+python perfetto\build.py --bazel <bazel-9.3.0-windows-arm64.exe> --llvm <clang+llvm-aarch64-pc-windows-msvc>
 ```
 
 Then assemble Studio:

@@ -1,0 +1,28 @@
+# Windows ARM64 with clang-cl, as Studio's Windows build uses clang-cl (for x64). build.py passes
+# BAZEL_LLVM, the LLVM for Windows ARM64 that provides clang-cl.
+#
+# Like any Bazel build on Windows, this needs long paths (LongPathsEnabled) and symlinks (Developer
+# Mode) enabled: Perfetto's Python code generators run from runfiles trees with long names.
+startup --windows_enable_symlinks
+common --enable_platform_specific_config
+# No bazel-* links in the source folder.
+common --symlink_prefix=/
+# From Studio's tools/base/bazel/common.bazelrc: Perfetto 59.1's Bazel rules still use symbols that
+# Bazel 9 no longer loads by itself, such as ProtoInfo.
+common --noincompatible_disallow_empty_glob
+common --incompatible_enable_proto_toolchain_resolution
+common --incompatible_autoload_externally=+@rules_cc,+@rules_java,+py_runtime,+py_library,+py_binary,+py_test,+sh_library,+sh_binary,+sh_test,+proto_library,+ProtoInfo,+java_proto_library,+cc_proto_library,+java_lite_proto_library
+common --noincompatible_disable_autoloads_in_main_repo
+build --host_platform=//:windows_arm64
+build --platforms=//:windows_arm64
+build --extra_toolchains=@local_config_cc//:cc-toolchain-arm64_windows-clang-cl
+build --compilation_mode=opt
+build --cxxopt=/std:c++17 --host_cxxopt=/std:c++17
+build --copt=-w --host_copt=-w
+# Like Studio's Windows build: link the C runtime statically, so the programs need no DLLs.
+build --features=static_link_msvcrt --host_features=static_link_msvcrt
+# gRPC 1.83.0's status_helper includes upb headers its rule does not declare, which Bazel's header
+# check (from clang-cl's /showIncludes) rejects on Windows. Skip the check; it only guards rebuilds.
+build --features=-parse_showincludes --host_features=-parse_showincludes
+build --enable_runfiles
+build --nobuild_python_zip

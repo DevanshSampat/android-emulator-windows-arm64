@@ -1,0 +1,13 @@
+--- a/bazel/perfetto_deps.bzl
++++ b/bazel/perfetto_deps.bzl
+@@ -32,6 +32,10 @@
+         sha256 = "d18fa15aec74d8c17e1463f861095adc01b5ad190256acb4f91d22f0368d232b",
+         strip_prefix = "sqlite-src-3530400",
+         build_file = "@perfetto//bazel:sqlite.BUILD",
++        # Bazel puts repository roots on the include path, which clang-cl treats as /I. On Windows'
++        # case-insensitive file system this text file then shadows the C++ <version> header.
++        patch_cmds = ["rm -f VERSION"],
++        patch_cmds_win = ["Remove-Item -Force VERSION"],
+     )
+ 
+     new_git_repository(
