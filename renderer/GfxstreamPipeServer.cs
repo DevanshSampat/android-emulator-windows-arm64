@@ -563,6 +563,9 @@ class GfxstreamPipeServer {
     // Ops are seen before the renderer runs them, and the buffers are reused in a cycle, so a
     // read that starts at once can return the frame that buffer held last time round.
     const int ComposeSettleMs = 5;
+    // Posts closer together than this count as a running animation (8.3 ms at 120 Hz, 16.7 at
+    // 60 Hz is past it: those frames are read as the newest, after ComposeSettleMs).
+    const int StreamingIdleMs = 12;
 
     [StructLayout(LayoutKind.Sequential)]
     struct PowerThrottlingState { public uint Version, ControlMask, StateMask; }
@@ -979,7 +982,25 @@ class GfxstreamPipeServer {
                     continue;
                 }
                 long sinceComposeMs = (System.Diagnostics.Stopwatch.GetTimestamp() - Math.Max(Interlocked.Read(ref lastComposeStamp), Interlocked.Read(ref activePostStamp))) * 1000 / System.Diagnostics.Stopwatch.Frequency;
-                if (sinceComposeMs >= 0 && sinceComposeMs < ComposeSettleMs) {
+                bool pipelinedRead = false;
+                // While the guest is posting frames (another within StreamingIdleMs), read only the
+                // finished previous frame, once per post, and leave the newest to the next post.
+                // Reading the newest after ComposeSettleMs as well meant two reads per 8.3 ms
+                // frame, the second often of an unfinished frame (same as the last: read again),
+                // and capture fell to about two thirds of a 120 Hz guest with uneven spacing.
+                // The newest frame is read once posting stops, so the last one always shows.
+                if (capturePipeline && sinceComposeMs >= 0 && sinceComposeMs < StreamingIdleMs) {
+                    int pcb = prevDisplayCb, pseq = prevPostSeq;
+                    if (pcb > 0 && pcb != lastCapturedCb && pseq > lastCapturedSeq) {
+                        targetCb = pcb;
+                        seq = pseq;
+                        pipelinedRead = true;
+                        Interlocked.Increment(ref statPipelined);
+                    } else {
+                        Thread.Sleep(1);
+                        continue;
+                    }
+                } else if (sinceComposeMs >= 0 && sinceComposeMs < ComposeSettleMs) {
                     // The newest frame may still be in the renderer's queue. The one before it is
                     // finished (a newer frame was posted after it), and with three display buffers
                     // the guest does not draw into it for two more frames: read that one now instead
@@ -1121,7 +1142,8 @@ class GfxstreamPipeServer {
                     }
                     if (same) {
                         statSame++;
-                        if (sameRetries < 3) {
+                        // A pipelined frame is finished: the same pixels are really unchanged.
+                        if (!pipelinedRead && sameRetries < 3) {
                             sameRetries++;
                             lastCapturedSeq = -1; // capture again without waiting for a new compose
                             Thread.Sleep(1);
