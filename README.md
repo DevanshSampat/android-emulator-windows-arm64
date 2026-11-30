@@ -100,10 +100,19 @@ the JNA, Skiko, pty4j and SQLite libraries from IntelliJ IDEA for Windows ARM64 
 platform build, plus ARM64 Layoutlib from
 [layoutlib-windows-arm64](https://github.com/DevanshSampat/layoutlib-windows-arm64) and a native
 ARM64 Robolectric runtime (`robolectric/`) that reuses Layoutlib's `libandroid_runtime.dll` for
-unit tests. Google's Java code is used unchanged. Compose tool windows, such as the Gemini agent
+unit tests, and ARM64 FFmpeg and JavaCPP libraries for device mirroring (`ffmpeg/`).
+Google's Java code is used unchanged. Compose tool windows, such as the Gemini agent
 panel, are set to present through Skiko's own Direct3D 12 swapchain instead of copying each frame
 into Swing, so they run at the display's refresh rate; this takes a launch option and a one-string
 change in Jewel, which otherwise turns the copy path back on.
+
+First build the FFmpeg libraries for device mirroring, on Linux or in WSL (see `ffmpeg/README.md`):
+
+```bash
+ffmpeg/build.sh <google-studio> <idea-arm64>
+```
+
+Then assemble Studio:
 
 ```bat
 python installer\assemble_studio.py <google-studio> <idea-arm64> <layoutlib-dlls> <out>

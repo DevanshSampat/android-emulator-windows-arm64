@@ -126,6 +126,43 @@ for robo_repo in (os.path.normpath(os.path.join(here, '..', 'robolectric')),
             os.path.join(O, 'plugins', 'robolectric-arm64', 'android-studio-arm64-robolectric.init.gradle'), need_arm64=False)
         break
 
+# 5c. Device mirroring decodes the device's screen and audio with bytedeco's FFmpeg, whose jars
+# carry natives for windows-x86_64 only; on ARM64 JavaCPP finds nothing and the Running Devices
+# panel fails with "Failed to initialize the device agent". Add the ARM64 FFmpeg and JNI libraries
+# and JavaCPP's windows-arm64 properties, built by ../ffmpeg/build.sh, to the same jars under
+# windows-arm64 folders, so the plugin's classpath does not change.
+ffdist = os.path.normpath(os.path.join(here, '..', 'ffmpeg', 'dist'))
+if not os.path.isdir(ffdist):
+    sys.exit('missing ' + ffdist + ': run ffmpeg/build.sh <studio> <idea> first (device mirroring needs it)')
+add = {}
+for d, _, fs in os.walk(ffdist):
+    for f in fs:
+        p = os.path.join(d, f)
+        if f.lower().endswith('.dll') and machine(p) != ARM64:
+            sys.exit('not ARM64: ' + p)
+        add[os.path.relpath(p, ffdist).replace(os.sep, '/')] = p
+alib = os.path.join(O, 'plugins', 'android', 'lib')
+for prefix, pattern in (('org/bytedeco/ffmpeg/', 'ffmpeg-'), ('org/bytedeco/javacpp/', 'javacpp-')):
+    found = [f for f in os.listdir(alib) if f.startswith(pattern) and f.endswith('-windows-x86_64.jar')]
+    if len(found) != 1:
+        sys.exit('expected one ' + pattern + '*-windows-x86_64.jar in ' + alib + ', found ' + str(found))
+    jar = os.path.join(alib, found[0])
+    mine = {k: v for k, v in add.items() if k.startswith(prefix)}
+    if not mine:
+        sys.exit('nothing in ' + ffdist + ' for ' + found[0])
+    src = zipfile.ZipFile(jar)
+    tmp = jar + '.tmp'
+    with zipfile.ZipFile(tmp, 'w') as dst:
+        for zi in src.infolist():
+            if zi.filename in mine or '/windows-arm64/' in zi.filename:
+                continue
+            dst.writestr(zi, src.read(zi.filename), compress_type=zi.compress_type)
+        for arc in sorted(mine):
+            dst.write(mine[arc], arc, compress_type=zipfile.ZIP_DEFLATED)
+    src.close()
+    os.replace(tmp, jar)
+    print('device mirroring:', found[0], '+', len(mine), 'windows-arm64 entries')
+
 # 6. Launcher: IntelliJ's ARM64 launcher with Studio's icons and version resource.
 RT_ICON, RT_GROUP_ICON, RT_VERSION = 3, 14, 16
 k32 = ctypes.WinDLL('kernel32', use_last_error=True)
