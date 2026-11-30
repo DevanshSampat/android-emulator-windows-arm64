@@ -104,6 +104,9 @@ unit tests, ARM64 FFmpeg and JavaCPP libraries for device mirroring (`ffmpeg/`),
 builds of small x64-only JNI libraries and helpers, such as the emulator frame converter, the WebP
 codec, the hardware video decoder for device mirroring and the standalone Profiler launcher
 (`studio-natives/`).
+The tools Studio starts for C/C++ are ARM64 too: clangd and LLDB (its debugger frontend, `liblldb`
+and Python) come from CLion for Windows ARM64 on the same platform build, since Studio's C/C++
+support and native debugger are CLion's.
 Google's Java code is used unchanged. Compose tool windows, such as the Gemini agent
 panel, are set to present through Skiko's own Direct3D 12 swapchain instead of copying each frame
 into Swing, so they run at the display's refresh rate; this takes a launch option and a one-string
@@ -120,12 +123,14 @@ studio-natives/build.sh <idea-arm64>
 Then assemble Studio:
 
 ```bat
-python installer\assemble_studio.py <google-studio> <idea-arm64> <layoutlib-dlls> <out>
+python installer\assemble_studio.py <google-studio> <idea-arm64> <layoutlib-dlls> <out> --clion <clion-arm64>
 python installer\skinconv.py <out>\plugins\android\resources\device-art-resources
 ```
 
-The script stops if Studio and IntelliJ are on different platform builds or Java runtimes, and if
-any x64 DLL that is not on its list of known-unavailable libraries would load into the IDE.
+`<clion-arm64>` is CLion for Windows ARM64 extracted (`product-info.json`, `bin\clang\win\aarch64` and
+`bin\lldb\win\aarch64` are enough). The script stops if Studio, IntelliJ and CLion are on different
+platform builds, if the Java runtimes differ, and if any x64 DLL that is not on its list of
+known-unavailable libraries would load into the IDE.
 
 These are **not in this repository** and ship in the installer: QEMU for Windows ARM64, the native
 gfxstream and ANGLE libraries (built from source as in `renderer/arm64`), the Android Emulator's

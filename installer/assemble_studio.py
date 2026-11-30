@@ -1,11 +1,13 @@
 """Assemble Android Studio for Windows ARM64 from Google's release and JetBrains' ARM64 natives.
 
-usage: assemble_studio.py <studio> <idea> <layoutlib_dir> <out> [--label TEXT] [--jbr DIR]
+usage: assemble_studio.py <studio> <idea> <layoutlib_dir> <out> --clion DIR [--label TEXT] [--jbr DIR]
 
   <studio>         Google's Android Studio for Windows, extracted (the folder holding product-info.json)
   <idea>           IntelliJ IDEA for Windows ARM64 on the same platform build, extracted
   <layoutlib_dir>  folder with ARM64 layoutlib_jni.dll and libandroid_runtime.dll
   <out>            output folder, replaced
+  --clion DIR      CLion for Windows ARM64 on the same platform build, extracted: its clangd and LLDB
+                   replace Studio's x64 ones
   --jbr DIR        an ARM64 JetBrains Runtime to use instead of IntelliJ's, for when Studio ships a
                    newer runtime than the matching IntelliJ (JetBrains publishes each JBR build for
                    windows-aarch64); it must be the same version as Studio's
@@ -13,8 +15,9 @@ usage: assemble_studio.py <studio> <idea> <layoutlib_dir> <out> [--label TEXT] [
 Google's Java code is used unchanged: it is the same on every platform. Only the parts that load
 into the IDE's own process have to be ARM64: the Java runtime, the launcher and its helpers, and the
 JNI libraries. Each one is taken from IntelliJ only after checking that IntelliJ is on the same
-platform build, so the native and Java halves match. Programs Studio starts as separate processes
-(LLDB, simpleperf, trace processor, clangd, llama-server) stay x64 and run under emulation.
+platform build, so the native and Java halves match. clangd and LLDB come from CLion, which runs the
+same C++ and debugger code as Studio. Other programs Studio starts as separate processes (simpleperf,
+the trace processor, llama-server) stay x64 and run under emulation.
 """
 import argparse
 import ctypes
@@ -33,6 +36,8 @@ ap.add_argument('layoutlib')
 ap.add_argument('out')
 ap.add_argument('--label', default='Unofficial Windows ARM64 build')
 ap.add_argument('--jbr', help="ARM64 JetBrains Runtime folder (holding release) to use instead of IntelliJ's")
+ap.add_argument('--clion', required=True, help='CLion for Windows ARM64 on the same platform build, extracted '
+                '(at least product-info.json, bin/clang/win/aarch64 and bin/lldb/win/aarch64)')
 a = ap.parse_args()
 
 
@@ -57,6 +62,11 @@ s_info, i_info = info(a.studio), info(a.idea)
 platform = s_info['buildNumber'].split('.')[:3]
 if i_info['buildNumber'].split('.')[:3] != platform:
     sys.exit('platform mismatch: Studio %s, IntelliJ %s' % (s_info['buildNumber'], i_info['buildNumber']))
+# CLion supplies clangd and LLDB. JetBrains publishes CLion builds of the same branch and platform build
+# (262.10968) but not of every bug-fix build, so only the first two parts have to match.
+c_info = info(a.clion)
+if c_info['buildNumber'].split('.')[:2] != platform[:2]:
+    sys.exit('platform mismatch: Studio %s, CLion %s' % (s_info['buildNumber'], c_info['buildNumber']))
 
 
 def release(jbr):
@@ -258,6 +268,42 @@ for t, n, lang, data in new:
 if not k32.EndUpdateResourceW(hu, False):
     sys.exit('EndUpdateResource failed (%d)' % ctypes.get_last_error())
 print('launcher profiler.exe: %d resources from Studio' % len(new))
+
+# 6c. clangd from CLion. Studio's C/C++ support (CIDR) looks for clangd in
+# plugins/cidr-clangd/bin/clang/win/<arch>/bin, so on ARM64 it needs an aarch64 folder; Google ships
+# only x64, and without it there is no clangd at all. CLion's is the same JetBrains clangd fork, built
+# for ARM64; its clangd.exe loads clazyPlugin.dll from beside it.
+C = a.clion
+for f in ('clangd.exe', 'clazyPlugin.dll'):
+    put(os.path.join(C, 'bin', 'clang', 'win', 'aarch64', 'bin', f),
+        os.path.join(O, 'plugins', 'cidr-clangd', 'bin', 'clang', 'win', 'aarch64', 'bin', f))
+print('clangd: CLion', c_info['buildNumber'], 'aarch64')
+
+# 6d. LLDB from CLion. Studio's native debugger runs lldb/bin/LLDBFrontend.exe, JetBrains' frontend, which
+# Google links against its own x64 liblldb and Python 3.13. CLion ships the same frontend for ARM64 with
+# JetBrains' liblldb (which has the remote-android platform) and an embedded Python 3.10 that finds
+# its standard library and the lldb module through python310._pth, so PYTHONHOME does not matter.
+# The device-side lldb-server builds (android/), Studio's scripts (shared/) and c++filt (no DLLs) stay;
+# llvm-symbolizer, used by the Profiler, becomes CLion's ARM64 one. lldb-dap and minidump_stackwalk,
+# which nothing in Studio runs, go: as x64 programs they could not use the ARM64 runtime DLLs beside them.
+L = os.path.join(O, 'plugins', 'android-ndk', 'resources', 'lldb')
+KEEP = {'x86_64-linux-android-c++filt.exe'}
+for f in os.listdir(os.path.join(L, 'bin')):
+    if f not in KEEP:
+        os.remove(os.path.join(L, 'bin', f))
+for d in ('dlls', 'lib'):
+    shutil.rmtree(os.path.join(L, d))
+CL = os.path.join(C, 'bin', 'lldb', 'win', 'aarch64')
+for d, _, fs in os.walk(CL):
+    for f in fs:
+        if f.lower() == 'vcruntime140_1.dll':
+            continue  # an x64 DLL in CLion's ARM64 folder; ARM64 programs never import it
+        put(os.path.join(d, f), os.path.join(L, os.path.relpath(os.path.join(d, f), CL)))
+put(os.path.join(C, 'bin', 'clang', 'win', 'aarch64', 'bin', 'llvm-symbolizer.exe'), os.path.join(L, 'bin', 'llvm-symbolizer.exe'))
+for f in os.listdir(os.path.join(L, 'bin')):
+    if f.lower().endswith(('.exe', '.dll', '.pyd')) and f not in KEEP and machine(os.path.join(L, 'bin', f)) != ARM64:
+        sys.exit('lldb/bin/' + f + ' is not ARM64')
+print('LLDB: CLion', c_info['buildNumber'], 'aarch64 (LLDBFrontend, liblldb, Python 3.10)')
 
 # 7. About screen label, so the build is not mistaken for Google's.
 jar = os.path.join(O, 'lib', 'resources.jar')
