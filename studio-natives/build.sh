@@ -12,6 +12,7 @@
 #   image_converter.dll  plugins/android/resources/native  emulator frames, RGB888 -> ARGB (NEON)
 #   webp_jni.dll         plugins/webp/lib/libwebp/win      WebP decode and encode (libwebp + its SWIG JNI wrapper)
 #   ots_jni.dll          plugins/android/resources/native  font sanitizing (OpenType Sanitizer)
+#   jni_object_tagger.dll plugins/android/resources/native JVMTI agent for Studio's own memory reports
 set -euo pipefail
 
 LLVM_MINGW=20261117
@@ -26,7 +27,7 @@ BROTLI_SHA256=98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f
 WOFF2=1.0.2     # the version and hash OTS's own google-woff2.wrap pins
 WOFF2_SHA256=add272bb09e6384a4833ffca4896350fdb16e0ca22df68c0384773c67a175594
 
-[ $# -eq 1 ] || { sed -n '2,14p' "$0"; exit 2; }
+[ $# -eq 1 ] || { sed -n '2,15p' "$0"; exit 2; }
 IDEA=$(realpath "$1")
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${WORK:-$HERE/build}
@@ -44,7 +45,7 @@ fi
 export PATH=$WORK/$TC/bin:$PATH
 CC=aarch64-w64-mingw32-clang
 CXX=aarch64-w64-mingw32-clang++
-mkdir -p include && cp "$IDEA/jbr/include/jni.h" "$IDEA/jbr/include/win32/jni_md.h" include/
+mkdir -p include && cp "$IDEA/jbr/include/jni.h" "$IDEA/jbr/include/jvmti.h" "$IDEA/jbr/include/win32/jni_md.h" include/
 
 # Host build of the same sources for the tests (a stand-in jni_md.h; the tests call no JNI).
 mkdir -p host-include
@@ -111,5 +112,12 @@ mkdir -p "$DIST/plugins/android/resources/native" tmp
 $CXX -s -shared -static -Wl,--no-insert-timestamp ots-obj/*.o -o tmp/ots_jni.dll
 mv tmp/ots_jni.dll "$DIST/plugins/android/resources/native/ots_jni.dll"
 echo "built plugins/android/resources/native/ots_jni.dll"
+
+# jni_object_tagger.dll: Google's own source (jni_object_tagger/, see its README), a JVMTI agent that
+# Studio attaches to itself to tag and walk its heap for its memory usage reports.
+$CXX -O2 -s -shared -static -Iinclude -Wl,--no-insert-timestamp \
+    "$HERE/jni_object_tagger/jniObjectTagger.cpp" -o tmp/jni_object_tagger.dll
+mv tmp/jni_object_tagger.dll "$DIST/plugins/android/resources/native/jni_object_tagger.dll"
+echo "built plugins/android/resources/native/jni_object_tagger.dll"
 
 echo "done: $DIST"
