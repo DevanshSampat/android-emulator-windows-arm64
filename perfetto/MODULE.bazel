@@ -1,0 +1,48 @@
+"""ARM64 builds of Studio's Perfetto tools: trace_processor_daemon and traceconv.
+
+The versions and Perfetto patches are the ones Android Studio's own build uses
+(tools/base/bazel/toplevel.MODULE.bazel on mirror-goog-studio-main, 2026-11-18).
+"""
+
+module(name = "studio_perfetto_arm64")
+
+bazel_dep(name = "rules_cc", version = "0.2.19")
+
+# The auto-configured C++ toolchains, for .bazelrc's clang-cl one.
+cc_configure = use_extension("@rules_cc//cc:extensions.bzl", "cc_configure_extension")
+use_repo(cc_configure, "local_config_cc")
+bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "protobuf", version = "35.1", repo_name = "com_google_protobuf")
+
+# upb's hand-written ARM64 varint encoder puts an alignment directive inside a function, which makes
+# clang-cl crash with "Failed to evaluate function length in SEH unwind info" (llvm/llvm-project#47432).
+# upb skips the directive only when __SEH__ is defined, which MinGW does and clang-cl does not, so
+# leave that encoder off on Windows and use upb's portable C loop.
+single_version_override(
+    module_name = "protobuf",
+    patch_strip = 1,
+    patches = ["//patches:protobuf-upb-no-arm64-asm-on-windows.patch"],
+)
+bazel_dep(name = "grpc", version = "1.83.0")
+bazel_dep(name = "abseil-cpp", version = "20260817.0", repo_name = "com_google_absl")
+
+bazel_dep(name = "perfetto", version = "59.1")
+archive_override(
+    module_name = "perfetto",
+    integrity = "sha256-tlcLj3MozZIwkYydm4kR62UqBD1yp5OjsuKXd69oHp0=",
+    patch_strip = 1,
+    # Google's six patches, unchanged, then two of ours (see patches/README.md).
+    patches = [
+        "//patches:perfetto-mac-fork-fix.patch",
+        "//patches:perfetto-export-protos.patch",
+        "//patches:perfetto-windows-stdio-binary-mode.patch",
+        "//patches:perfetto-bazel-windows-no-linenoise.patch",
+        "//patches:perfetto-bazel-windows-defines.patch",
+        "//patches:perfetto-heap-graph-root-distance.patch",
+        # Ours (see patches/README.md).
+        "//patches:perfetto-sqlite-src-no-version-file.patch",
+        "//patches:perfetto-traceconv-bundle-windows-output.patch",
+    ],
+    strip_prefix = "perfetto-59.1",
+    urls = ["https://github.com/google/perfetto/archive/refs/tags/v59.1.tar.gz"],
+)

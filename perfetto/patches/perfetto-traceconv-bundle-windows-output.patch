@@ -1,0 +1,13 @@
+--- a/src/traceconv/traceconv.cc
++++ b/src/traceconv/traceconv.cc
+@@ -403,6 +403,10 @@
+         trace_to_text::UnpackCompressedPackets(input_stream, output_stream));
+ 
+   if (format == "bundle") {
++    // Bundle mode writes the output itself, through a temporary file it then
++    // renames over the output path. Windows refuses that rename while this
++    // stream still holds the output open ("failed to publish", error 5).
++    file_ostream.close();
+     // Bundle mode requires both input and output file paths
+     if (positional_args.size() < 3) {
+       PERFETTO_ELOG("Bundle mode requires both input and output file paths");

@@ -1,0 +1,79 @@
+# Google's BUILD file for these sources (tools/base/profiler/native/trace_processor_daemon), with the
+# proto rules spelled out: Studio's cc_grpc_proto_library macro is replaced by proto_library,
+# cc_proto_library and gRPC's cc_grpc_library. Tests are left out.
+load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
+load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
+load("@grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+
+# The protos import each other by bare name ("memory_data.proto"), so they are rooted at proto/.
+proto_library(
+    name = "service_proto",
+    srcs = glob(["proto/*.proto"]),
+    strip_import_prefix = "proto",
+)
+
+# The sources include the generated headers as "proto/....pb.h"; these forward to them.
+cc_library(
+    name = "proto_include_shim",
+    hdrs = glob(["include_shim/proto/*.h"]),
+    strip_include_prefix = "include_shim",
+    deps = [
+        ":service_cc_grpc",
+        ":service_cc_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "service_cc_proto",
+    deps = [":service_proto"],
+)
+
+cc_grpc_library(
+    name = "service_cc_grpc",
+    srcs = [":service_proto"],
+    grpc_only = True,
+    deps = [":service_cc_proto"],
+)
+
+cc_library(
+    name = "trace_processor_service_impl",
+    srcs = [
+        "counters/counters_request_handler.cc",
+        "memory/heap_dump_request_handler.cc",
+        "memory/memory_request_handler.cc",
+        "process_metadata/process_metadata_request_handler.cc",
+        "scheduling/scheduling_request_handler.cc",
+        "scheduling_state_decoding.cc",
+        "thread_state/thread_state_request_handler.cc",
+        "trace_events/android_frame_events_request_handler.cc",
+        "trace_events/android_frame_timeline_request_handler.cc",
+        "trace_events/trace_events_request_handler.cc",
+        "trace_metadata_request_handler.cc",
+        "trace_processor_service.cc",
+    ],
+    hdrs = glob(
+        ["**/*.h"],
+        exclude = ["include_shim/**"],
+    ),
+    # The sources include their own headers relative to this folder.
+    includes = ["."],
+    deps = [
+        ":proto_include_shim",
+        "@grpc//:grpc++",
+        "@com_google_absl//absl/strings",
+        "@perfetto//:libpprofbuilder",
+        "@perfetto//:trace_processor",
+    ],
+)
+
+cc_binary(
+    name = "trace_processor_daemon",
+    srcs = ["trace_processor_daemon.cc"],
+    deps = [
+        ":trace_processor_service_impl",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/flags:parse",
+        "@com_google_absl//absl/time",
+    ],
+)
