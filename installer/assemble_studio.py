@@ -1,6 +1,6 @@
 """Assemble Android Studio for Windows ARM64 from Google's release and JetBrains' ARM64 natives.
 
-usage: assemble_studio.py <studio> <idea> <layoutlib_dir> <out> --clion DIR [--label TEXT] [--jbr DIR]
+usage: assemble_studio.py <studio> <idea> <layoutlib_dir> <out> --clion DIR --llamacpp ZIP [--label TEXT] [--jbr DIR]
 
   <studio>         Google's Android Studio for Windows, extracted (the folder holding product-info.json)
   <idea>           IntelliJ IDEA for Windows ARM64 on the same platform build, extracted
@@ -8,6 +8,8 @@ usage: assemble_studio.py <studio> <idea> <layoutlib_dir> <out> --clion DIR [--l
   <out>            output folder, replaced
   --clion DIR      CLion for Windows ARM64 on the same platform build, extracted: its clangd and LLDB
                    replace Studio's x64 ones
+  --llamacpp ZIP   llama.cpp's official llama-<build>-bin-win-cpu-arm64.zip for the same commit as the
+                   Gemini plugin's x64 llama-server (b9660 for Rabbit 3)
   --jbr DIR        an ARM64 JetBrains Runtime to use instead of IntelliJ's, for when Studio ships a
                    newer runtime than the matching IntelliJ (JetBrains publishes each JBR build for
                    windows-aarch64); it must be the same version as Studio's
@@ -17,13 +19,14 @@ into the IDE's own process have to be ARM64: the Java runtime, the launcher and 
 JNI libraries. Each one is taken from IntelliJ only after checking that IntelliJ is on the same
 platform build, so the native and Java halves match. clangd and LLDB come from CLion, which runs the
 same C++ and debugger code as Studio; the Profiler's trace processor and traceconv are built from
-Perfetto (../perfetto). simpleperf and the Gemini plugin's llama-server, which Studio starts as separate
-processes, stay x64 and run under emulation.
+Perfetto (../perfetto); the Gemini plugin's llama-server is llama.cpp's own ARM64 release. simpleperf,
+which Studio starts as a separate process, stays x64 and runs under emulation.
 """
 import argparse
 import ctypes
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -39,6 +42,8 @@ ap.add_argument('--label', default='Unofficial Windows ARM64 build')
 ap.add_argument('--jbr', help="ARM64 JetBrains Runtime folder (holding release) to use instead of IntelliJ's")
 ap.add_argument('--clion', required=True, help='CLion for Windows ARM64 on the same platform build, extracted '
                 '(at least product-info.json, bin/clang/win/aarch64 and bin/lldb/win/aarch64)')
+ap.add_argument('--llamacpp', required=True, help="llama.cpp's llama-<build>-bin-win-cpu-arm64.zip for the "
+                "release Studio's Gemini plugin ships")
 a = ap.parse_args()
 
 
@@ -319,6 +324,40 @@ for f in os.listdir(os.path.join(L, 'bin')):
         sys.exit('lldb/bin/' + f + ' is not ARM64')
 print('LLDB: CLion', c_info['buildNumber'], 'aarch64 (LLDBFrontend, liblldb, Python 3.10)')
 
+# 6e. llama.cpp for the Gemini plugin's local models. Studio runs resources/llamacpp/llama-server.exe
+# as its own process, from llama.cpp's official Windows x64 Vulkan release. llama.cpp publishes the same
+# release for ARM64 as win-cpu-arm64; it has to be the same commit, which both builds embed in
+# llama-common.dll. Google's x64 Vulkan backend and its x64 CPU variants are replaced by the ARM64
+# CPU backend: on Snapdragon X the x64 Vulkan build fails to load Gemma 4, and llama.cpp's ARM64
+# OpenCL (Adreno) build cannot hold Studio's 128K context and is slower than the CPU backend.
+LC = os.path.join(O, 'plugins', 'gemini', 'resources', 'llamacpp')
+LLAMA = ('llama-server.exe', 'llama-server-impl.dll', 'llama-common.dll', 'llama.dll', 'mtmd.dll',
+         'ggml.dll', 'ggml-base.dll', 'ggml-cpu.dll', 'ggml-rpc.dll', 'libomp140.aarch64.dll')
+
+
+def llama_commit(data):
+    found = set(re.findall(rb'\x00([0-9a-f]{9})\x00', data))
+    if len(found) != 1:
+        sys.exit('cannot find the llama.cpp commit in llama-common.dll')
+    return found.pop().decode()
+
+
+with open(os.path.join(LC, 'llama-common.dll'), 'rb') as f:
+    want = llama_commit(f.read())
+with zipfile.ZipFile(a.llamacpp) as z:
+    got = llama_commit(z.read('llama-common.dll'))
+    if got != want:
+        sys.exit(f'--llamacpp is llama.cpp {got}; Studio ships {want}')
+    for f in os.listdir(LC):
+        if f != 'LICENSE':
+            os.remove(os.path.join(LC, f))
+    for f in LLAMA:
+        with open(os.path.join(LC, f), 'wb') as out:
+            out.write(z.read(f))
+        if machine(os.path.join(LC, f)) != ARM64:
+            sys.exit('llamacpp/' + f + ' is not ARM64')
+print('llama.cpp:', want, 'win-cpu-arm64')
+
 # 7. About screen label, so the build is not mistaken for Google's.
 jar = os.path.join(O, 'lib', 'resources.jar')
 entry = 'idea/AndroidStudioApplicationInfo.xml'
@@ -414,7 +453,7 @@ for d, _, fs in os.walk(O):
             continue
         if r.startswith(('jbr/', 'lib/jna/amd64', 'lib/native/win-x86_64', 'lib/pty4j/win/x86-64', 'lib/skiko-awt-runtime-all/skiko-windows-x64')):
             continue  # unused on ARM64: the ARM64 copy sits beside it
-        if r.startswith(('plugins/android-ndk/resources/lldb/', 'plugins/gemini/resources/llamacpp/',
+        if r.startswith(('plugins/android-ndk/resources/lldb/',
                          'plugins/android/resources/simpleperf/windows-x86_64/libwinpthread')):
             continue  # loaded by x64 helper processes, not by the IDE
         if r in UNAVAILABLE:
