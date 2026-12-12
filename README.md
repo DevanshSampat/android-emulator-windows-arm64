@@ -107,7 +107,9 @@ codec, the hardware video decoder for device mirroring and the standalone Profil
 The tools Studio starts for C/C++ are ARM64 too: clangd and LLDB (its debugger frontend, `liblldb`
 and Python) come from CLion for Windows ARM64 on the same platform build, since Studio's C/C++
 support and native debugger are CLion's. So are the Profiler's trace processor and trace converter,
-built from Perfetto the way Studio's own build does (`perfetto/`).
+built from Perfetto the way Studio's own build does (`perfetto/`). The Gemini plugin's
+`llama-server`, which runs local models, is llama.cpp's own Windows ARM64 release of the version
+Google ships.
 Google's Java code is used unchanged. Compose tool windows, such as the Gemini agent
 panel, are set to present through Skiko's own Direct3D 12 swapchain instead of copying each frame
 into Swing, so they run at the display's refresh rate; this takes a launch option and a one-string
@@ -130,14 +132,16 @@ python perfetto\build.py --bazel <bazel-9.3.0-windows-arm64.exe> --llvm <clang+l
 Then assemble Studio:
 
 ```bat
-python installer\assemble_studio.py <google-studio> <idea-arm64> <layoutlib-dlls> <out> --clion <clion-arm64>
+python installer\assemble_studio.py <google-studio> <idea-arm64> <layoutlib-dlls> <out> --clion <clion-arm64> --llamacpp <llama-b9660-bin-win-cpu-arm64.zip>
 python installer\skinconv.py <out>\plugins\android\resources\device-art-resources
 ```
 
 `<clion-arm64>` is CLion for Windows ARM64 extracted (`product-info.json`, `bin\clang\win\aarch64` and
-`bin\lldb\win\aarch64` are enough). The script stops if Studio, IntelliJ and CLion are on different
-platform builds, if the Java runtimes differ, and if any x64 DLL that is not on its list of
-known-unavailable libraries would load into the IDE.
+`bin\lldb\win\aarch64` are enough). `--llamacpp` is the Windows ARM64 CPU asset of the
+[llama.cpp release](https://github.com/ggml-org/llama.cpp/releases/tag/b9660) that Studio's Gemini
+plugin ships for x64. The script stops if Studio, IntelliJ and CLion are on different platform
+builds, if llama.cpp is not the commit Studio ships, if the Java runtimes differ, and if any x64
+DLL that is not on its list of known-unavailable libraries would load into the IDE.
 
 These are **not in this repository** and ship in the installer: QEMU for Windows ARM64, the native
 gfxstream and ANGLE libraries (built from source as in `renderer/arm64`), the Android Emulator's
